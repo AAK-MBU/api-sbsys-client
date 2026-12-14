@@ -19,13 +19,16 @@ from sbsys.errors import (
     SbsysValidationError,
 )
 from sbsys.hooks import CallHook, CallRecord
-from sbsys.hosts import SbsysHost
+from sbsys.hosts import BoernOgUnge, SbsysHost
 from sbsys.models import (
+    ENHEDSTYPER,
     Delforloeb,
     Dokument,
     Erindring,
     Fil,
+    Indsats,
     Journalnotat,
+    KatalogSti,
     OprettetPerson,
     Part,
     PartType,
@@ -33,19 +36,24 @@ from sbsys.models import (
     Sag,
     Sagsbehandler,
     Sagsstatus,
+    Tilbudsfelt,
     dokument,
 )
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 __all__ = [
+    "ENHEDSTYPER",
+    "BoernOgUnge",
     "CallHook",
     "CallRecord",
     "Delforloeb",
     "Dokument",
     "Erindring",
     "Fil",
+    "Indsats",
     "Journalnotat",
+    "KatalogSti",
     "OprettetPerson",
     "Part",
     "PartType",
@@ -69,6 +77,7 @@ __all__ = [
     "SbsysSettings",
     "SbsysUnavailableError",
     "SbsysValidationError",
+    "Tilbudsfelt",
     "__version__",
     "dokument",
 ]

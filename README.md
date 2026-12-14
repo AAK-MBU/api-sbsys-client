@@ -44,6 +44,8 @@ uv run python scripts/endpoints.py --check
 | `parter.find_person`, `opret_person_via_sbsip`, `dokumenter.journaliser`, `opslag.bruger_for_logon`, `afdelinger` | brugt i produktion (GO-konverteringen) |
 | `kladder.opret`, `sager.hent_delforloeb` | verificeret mod testmiljø |
 | `opret_fra_skabelon(ansaettelsessted_id, emneplan_nummer, facet)`, `journaliser(delforloeb_id=…)`, `kladder.tilknyt_delforloeb`, `kladder.soeg`, `parter.find_firma`, `opslag.dokumentarter` | står i SBSYS' specifikation, ikke prøvet |
+| `bu.indsatser.opret`, `hent_paa_sag`, `find_ens`, `bu.tilbudsfelter.*`, `bu.katalog.foranstaltningskatalog`, `stier`, `tilbud`, `udslagsgivende_forhold` | brugt i produktion (GO-konverteringen) |
+| `bu.indsatser.opdater`, `soeg`, `tilfoej_feltvaerdi`, `hent_for_part`, `bu.katalog.paragraffer`, `health` | står i tjenestens specifikation, ikke prøvet |
 | `opslag.mig` | svarede 500 i produktion 07-12-2026 — `egen_bruger` går uden om |
 | Øvrige ressourcer | stier ikke verificeret |
 | Modeller | dækker de felter vi kender; `raw()` viser resten |
@@ -56,7 +58,7 @@ Mangler et endpoint, eller er stien forkert, så brug
 ## Installation
 
 ```bash
-uv add "sbsys-client @ git+https://github.com/AAK-MBU/api-sbsys-client.git@v0.3.0"
+uv add "sbsys-client @ git+https://github.com/AAK-MBU/api-sbsys-client.git@v0.4.0"
 ```
 
 Pin altid et tag. Installation fra `main` betyder, at et andet teams commit kan
@@ -237,18 +239,48 @@ nulstiller tælleren.
 ### Børn og Unge-API'et og SBSIP-gatewayen
 
 To andre værter, der tager samme token. Sæt `SBSYS_BU_BASE_URL` og/eller
-`SBSYS_SBSIP_BASE_URL`, og brug dem som `sbsys.bu` og `sbsys.sbsip`. Indtil
-videre kun som rå kald:
+`SBSYS_SBSIP_BASE_URL`. SBSIP bruges af `parter.opret_person_via_sbsip`.
+
+Børn og Unge-API'et har sine egne ressourcer på `sbsys.bu`:
+
+| Ressource | Metoder |
+| --- | --- |
+| `sbsys.bu.indsatser` | `opret`, `hent_paa_sag`, `find_ens`, `hent_for_part`, `opdater`, `soeg`, `tilfoej_feltvaerdi` |
+| `sbsys.bu.katalog` | `foranstaltningskatalog`, `stier`, `paragraffer`, `tilbud`, `udslagsgivende_forhold`, `health` |
+| `sbsys.bu.tilbudsfelter` | `felttyper`, `felter`, `felt`, `muligheder`, `find_mulighed`, `eksterne_noegler`, `vaerdi` |
 
 ```python
-indsatser = sbsys.bu.request("GET", f"/bu_api/sag/{sags_id}/sag_foranstaltninger")
+sti = next(s for s in sbsys.bu.katalog.stier() if s.tilbud_navn == "Psykolog")
+felt = sbsys.bu.tilbudsfelter.felt(sti.tilbud_id, "Visiteret")
 
-svar = sbsys.sbsip.response(
-    "PUT",
-    "/resources/person/sbsys",
-    json={"cpr": cpr, "externalSourceName": "...", "createIfNotExists": True},
-    accept=(404, 406),
+sbsys.bu.indsatser.opret(
+    sags_id,
+    paragraf_id=sti.paragraf_id,
+    foranstaltning_id=sti.foranstaltning_id,
+    tilbud_id=sti.tilbud_id,
+    periode_start=date(2024, 5, 20),
+    felt_vaerdier=[sbsys.bu.tilbudsfelter.vaerdi(felt, date(2024, 5, 1))],
 )
+```
+
+Det SBSYS ikke fortæller jer her:
+
+- **Tilbudsfelter sendes i oprettelsen.** Et obligatorisk felt kan ikke
+  udfyldes bagefter — oprettelsen afvises.
+- **Find felterne på navn.** Id'erne er forskellige i test og produktion, og
+  kun aktive felter af aktive typer tæller (en deaktiveret type ligger der
+  stadig).
+- **Et listefelt tager valgmulighedens id**, aldrig tekst. Fri tekst giver
+  HTTP 500.
+- **`GET /bu_api/sag_foranstaltning/{id}` er ikke "hent én indsats"**, men alle
+  indsatser for en *part*. Brug `hent_paa_sag`.
+- **Health ligger under `/api/health`**, ikke `/bu_api/`.
+- **Opret gentages aldrig.** Efter en timeout: `find_ens` før et nyt forsøg.
+
+Rå kald virker stadig, for alt der ikke er pakket ind:
+
+```python
+svar = sbsys.sbsip.response("PUT", "/resources/person/sbsys", json=..., accept=(404, 406))
 ```
 
 Hver vært har sin egen forbindelsespulje, hastighedsgrænse og fejltæller.
@@ -294,7 +326,7 @@ sbsys/
 ├── config.py       # SbsysSettings
 ├── errors.py       # exception-hierarki
 ├── hooks.py        # CallRecord til on_call
-├── hosts.py        # SbsysHost: Børn og Unge-API'et og SBSIP
+├── hosts.py        # SbsysHost og BoernOgUnge: de andre værter
 ├── _transport/     # httpx, OAuth2, retry, throttling, fejlmapning, maskering  (internt)
 ├── models/         # Pydantic-modeller, PascalCase-aliaser
 │   └── generated/  # autogenereret fra OpenAPI — rør ikke

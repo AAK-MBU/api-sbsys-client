@@ -6,6 +6,6 @@ their own way of mocking it. Import only from tests — nothing here is part of
 the production path.
 """
 
-from sbsys.testing.fake import FakeSbsysClient
+from sbsys.testing.fake import FakeSbsysClient, Upload
 
-__all__ = ["FakeSbsysClient"]
+__all__ = ["FakeSbsysClient", "Upload"]

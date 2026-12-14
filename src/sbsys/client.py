@@ -18,6 +18,7 @@ from sbsys.hosts import SbsysHost
 from sbsys.resources.dokumenter import Dokumenter
 from sbsys.resources.erindringer import Erindringer
 from sbsys.resources.journalnotater import Journalnotater
+from sbsys.resources.kladder import Kladder
 from sbsys.resources.opslag import Opslag
 from sbsys.resources.parter import Parter
 from sbsys.resources.sager import Sager
@@ -102,12 +103,17 @@ class SbsysClient:
     @cached_property
     def parter(self) -> Parter:
         """Parties: looking up citizens and companies."""
-        return Parter(self._transport)
+        return Parter(self._transport, sbsip=lambda: self.sbsip)
 
     @cached_property
     def dokumenter(self) -> Dokumenter:
         """Documents: lookup, download and upload."""
         return Dokumenter(self._transport)
+
+    @cached_property
+    def kladder(self) -> Kladder:
+        """Drafts: documents on a case that are not journalised."""
+        return Kladder(self._transport)
 
     @cached_property
     def journalnotater(self) -> Journalnotater:
@@ -122,7 +128,7 @@ class SbsysClient:
     @cached_property
     def opslag(self) -> Opslag:
         """Lookup data: case templates, users and status lists."""
-        return Opslag(self._transport)
+        return Opslag(self._transport, logon=self._settings.username)
 
     @cached_property
     def bu(self) -> SbsysHost:

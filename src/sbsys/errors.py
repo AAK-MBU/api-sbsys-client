@@ -103,6 +103,16 @@ class SbsysConflictError(SbsysAPIError):
     """
 
 
+class SbsysEncryptedMailError(SbsysAPIError):
+    """Raised when SBSYS refuses to journalise an encrypted e-mail.
+
+    SBSYS answers ``400`` "En krypteret mail kan ikke journaliseres" for an
+    S/MIME-encrypted message. Nothing in the upload request is wrong, and
+    retrying will not help: the mail has to be handled by a person, or
+    created as a draft instead.
+    """
+
+
 class SbsysServerError(SbsysAPIError):
     """Raised on ``5xx``. Retried automatically on idempotent requests."""
 

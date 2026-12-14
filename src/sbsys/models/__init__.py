@@ -8,19 +8,22 @@ building these, not something to use directly.
 """
 
 from sbsys.models._base import SbsysModel
-from sbsys.models.dokument import Dokument, Fil
+from sbsys.models.dokument import Dokument, Fil, Registrering
 from sbsys.models.erindring import Erindring
 from sbsys.models.journalnotat import Journalnotat
-from sbsys.models.part import Part, PartType
-from sbsys.models.sag import Sag, Sagsbehandler, Sagsstatus
+from sbsys.models.part import OprettetPerson, Part, PartType
+from sbsys.models.sag import Delforloeb, Sag, Sagsbehandler, Sagsstatus
 
 __all__ = [
+    "Delforloeb",
     "Dokument",
     "Erindring",
     "Fil",
     "Journalnotat",
+    "OprettetPerson",
     "Part",
     "PartType",
+    "Registrering",
     "Sag",
     "Sagsbehandler",
     "Sagsstatus",

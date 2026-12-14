@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import date, datetime
 from pathlib import Path
+from typing import Any
 
-from sbsys.errors import error_for_status
-from sbsys.models.dokument import Dokument
-from sbsys.resources._base import Resource
+from sbsys.errors import SbsysAPIError, SbsysEncryptedMailError, error_for_status
+from sbsys.models.dokument import Dokument, Registrering
+from sbsys.resources._base import Resource, multipart_fil, tidspunkt
 
 
 class Dokumenter(Resource):
@@ -126,3 +128,85 @@ class Dokumenter(Resource):
                 retry=False,
             )
         return Dokument.model_validate(data)
+
+    def journaliser(
+        self,
+        sags_id: int,
+        fil: Path | str | bytes,
+        *,
+        navn: str,
+        filnavn: str | None = None,
+        mime: str | None = None,
+        dokumentart_id: int | None = None,
+        registreringsdato: date | datetime | str | None = None,
+        registreret_af_id: int | None = None,
+        delforloeb_id: int | None = None,
+        ekstra: dict[str, Any] | None = None,
+    ) -> Registrering:
+        """Journalise a file on a case, metadata and file in one request.
+
+        SBSYS has no separate "create document" and "upload file" calls: the
+        metadata goes as a JSON string in the form field ``json`` and the
+        file in ``file``, together. That also means an upload that fails
+        leaves no empty document behind.
+
+        Journalising is not a technicality. It changes the document's status
+        on the case and cannot be undone. For a document that is still being
+        worked on, create a draft with ``client.kladder.opret`` instead.
+
+        Never retried: a replay would leave the document on the case twice.
+
+        Args:
+            sags_id: Internal case id.
+            fil: Path to the file, or its bytes.
+            navn: Document title in SBSYS (``DokumentNavn``).
+            filnavn: File name, with extension. Required with bytes; defaults
+                to the path's name. This is the name the caseworker sees.
+            mime: Content type of the file.
+            dokumentart_id: Document type, from ``client.opslag.dokumentarter()``.
+            registreringsdato: The document's own date. The model has only
+                this one date field.
+            registreret_af_id: SBSYS user id to register the document as.
+            delforloeb_id: Journalise straight into this delforløb, from
+                ``client.sager.hent_delforloeb()``.
+            ekstra: More metadata fields, by SBSYS' own names, for anything
+                not covered here. Given values win over the arguments.
+
+        Returns:
+            The registration. Keep :attr:`Registrering.id`; see the model for
+            why the other ids are not the ones you want.
+
+        Raises:
+            SbsysEncryptedMailError: If the file is an encrypted e-mail, which
+                SBSYS will not journalise.
+            SbsysValidationError: If bytes are given without a file name.
+            SbsysAPIError: If SBSYS rejects the upload, e.g. on a blocked file
+                type or a size limit.
+            OSError: If the file cannot be read.
+        """
+        metadata: dict[str, Any] = {"SagID": sags_id, "DokumentNavn": navn}
+        if dokumentart_id is not None:
+            metadata["DokumentArt"] = {"Id": dokumentart_id}
+        if registreringsdato is not None:
+            metadata["RegistreringsDato"] = tidspunkt(registreringsdato)
+        if registreret_af_id is not None:
+            metadata["RegistreretAfID"] = registreret_af_id
+        metadata.update(ekstra or {})
+        sti = "/api/dokument/journaliser"
+        if delforloeb_id is not None:
+            sti = f"{sti}/{delforloeb_id}"
+        try:
+            data = self._t.json(
+                "POST",
+                sti,
+                files={"file": multipart_fil(fil, filnavn, mime)},
+                data={"json": json.dumps(metadata, ensure_ascii=False)},
+                retry=False,
+            )
+        except SbsysAPIError as exc:
+            if exc.status_code == 400 and "krypteret mail" in (exc.body or "").lower():
+                raise SbsysEncryptedMailError(
+                    exc.status_code, exc.method, exc.url, exc.body, exc.request_id
+                ) from exc
+            raise
+        return Registrering.model_validate(data)

@@ -57,6 +57,7 @@ class Sag(SbsysModel):
         primaer_part: The citizen or company the case is about.
         oprettet_dato: Case date, i.e. when the case was created.
         sidst_aendret: Timestamp of the most recent change.
+        kommentar: The case's free-text comment.
     """
 
     id: int
@@ -68,6 +69,7 @@ class Sag(SbsysModel):
     primaer_part: Part | None = Field(default=None, alias="PrimaryPart")
     oprettet_dato: datetime | None = Field(default=None, alias="SagsDato")
     sidst_aendret: datetime | None = Field(default=None, alias="SidstAendret")
+    kommentar: str | None = Field(default=None, alias="Kommentar")
 
     @property
     def visningstitel(self) -> str:
@@ -80,3 +82,15 @@ class Sag(SbsysModel):
             The title, or an empty string if neither field was populated.
         """
         return self.titel or self.sags_titel or ""
+
+
+class Delforloeb(SbsysModel):
+    """A sub-process (delforløb) on a case: a named section documents go in.
+
+    Attributes:
+        id: Delforløb id, used when journalising into it or linking a draft.
+        titel: Display title, e.g. ``"Pædagogiske tiltag"``.
+    """
+
+    id: int = Field(validation_alias=AliasChoices("ID", "Id", "id"))
+    titel: str | None = Field(default=None, alias="Titel")

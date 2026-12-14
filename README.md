@@ -40,6 +40,11 @@ uv run python scripts/endpoints.py --check
 | --- | --- |
 | Konfiguration, token, TLS, genforsøg, fejlmapning | virker |
 | `sager.hent`, `sager.soeg` | verificeret mod testmiljø |
+| `sager.opret_fra_skabelon` (titel, skabelon, behandler, part), `saet_status`, `saet_kommentar`, `tilfoej_til_adgangsliste` | brugt i produktion (GO-konverteringen) |
+| `parter.find_person`, `opret_person_via_sbsip`, `dokumenter.journaliser`, `opslag.bruger_for_logon`, `afdelinger` | brugt i produktion (GO-konverteringen) |
+| `kladder.opret`, `sager.hent_delforloeb` | verificeret mod testmiljø |
+| `opret_fra_skabelon(ansaettelsessted_id, emneplan_nummer, facet)`, `journaliser(delforloeb_id=…)`, `kladder.tilknyt_delforloeb`, `kladder.soeg`, `parter.find_firma`, `opslag.dokumentarter` | står i SBSYS' specifikation, ikke prøvet |
+| `opslag.mig` | svarede 500 i produktion 07-12-2026 — `egen_bruger` går uden om |
 | Øvrige ressourcer | stier ikke verificeret |
 | Modeller | dækker de felter vi kender; `raw()` viser resten |
 
@@ -51,7 +56,7 @@ Mangler et endpoint, eller er stien forkert, så brug
 ## Installation
 
 ```bash
-uv add "sbsys-client @ git+https://github.com/AAK-MBU/api-sbsys-client.git@v0.2.0"
+uv add "sbsys-client @ git+https://github.com/AAK-MBU/api-sbsys-client.git@v0.3.0"
 ```
 
 Pin altid et tag. Installation fra `main` betyder, at et andet teams commit kan
@@ -123,19 +128,41 @@ Operationerne er grupperet i ressourcer på klienten.
 
 | Ressource | Metoder |
 | --- | --- |
-| `sbsys.sager` | `hent`, `soeg`, `soeg_paa_cpr`, `opret_fra_skabelon`, `opdater`, `tilfoej_part` |
-| `sbsys.parter` | `hent_person`, `hent_firma` |
-| `sbsys.dokumenter` | `hent`, `hent_paa_sag`, `download`, `download_til`, `upload` |
+| `sbsys.sager` | `hent`, `soeg`, `soeg_paa_cpr`, `opret_fra_skabelon`, `opdater`, `tilfoej_part`, `saet_status`, `saet_kommentar`, `hent_adgangsliste`, `opdater_adgangsliste`, `tilfoej_til_adgangsliste`, `hent_delforloeb` |
+| `sbsys.parter` | `hent_person`, `hent_firma`, `find_person`, `find_firma`, `opret_person_via_sbsip` |
+| `sbsys.dokumenter` | `hent`, `hent_paa_sag`, `download`, `download_til`, `upload`, `journaliser` |
+| `sbsys.kladder` | `opret`, `soeg`, `tilknyt_delforloeb` |
 | `sbsys.journalnotater` | `hent_paa_sag`, `opret` |
 | `sbsys.erindringer` | `hent_paa_sag`, `opret` |
-| `sbsys.opslag` | `sagsskabeloner`, `sagsskabelon`, `statusser`, `find_brugere`, `bruger_id_for_initialer` |
+| `sbsys.opslag` | `sagsskabeloner`, `sagsskabelon`, `statusser`, `find_brugere`, `bruger_id_for_initialer`, `bruger_for_logon`, `mig`, `egen_bruger`, `afdelinger`, `dokumentarter` |
 
 SBSYS kan kun opdatere en sag ved at erstatte hele sagen. `sager.opdater` henter
 derfor sagen, lægger ændringerne ovenpå og sender den hele tilbage med `PUT`. En
 ændring, som en anden laver mellem hentningen og `PUT`, bliver overskrevet.
 
 `opslag.bruger_id_for_initialer` matcher initialerne præcist mod brugerens
-`LogonId` i SBSYS.
+`LogonId` i SBSYS. `opslag.bruger_for_logon` gør det samme, men normaliserer
+først (`DOMÆNE\az12345`, `az12345@…` og `AZ12345` er samme bruger), giver
+`None` i stedet for en fejl, og husker svaret.
+
+### Ting SBSYS ikke fortæller jer
+
+- **Status kan ikke sættes ved oprettelse.** Opret sagen, sæt kommentar og
+  adgang, og sæt status til sidst med `sager.saet_status` — en lukket status
+  kan spærre for ændringer.
+- **Adgangslistens `PUT` erstatter hele listen.** Brug
+  `sager.tilfoej_til_adgangsliste`, der henter, fletter og kun sender, når der
+  er noget nyt. `Brugere` er det SBSYS-klienten kalder *Personer*.
+- **Opret aldrig en person med `POST /api/person`** — den hedder så
+  "Unavngivet". Brug `parter.opret_person_via_sbsip` (kræver
+  `SBSYS_SBSIP_BASE_URL`). Den kan svare med et **nyt CPR-nummer**, hvis
+  personen har fået et; se `OprettetPerson.cpr_skiftet`.
+- **Dokumenter og kladder har to id'er.** Brug `Registrering.id`
+  (registreringen). `DokumentID`/`KladdeID` virker næsten ingen steder.
+- **Journalisering kan ikke fortrydes.** Et dokument der stadig er under
+  arbejde, skal være en kladde (`kladder.opret`).
+- **Krypterede mails kan ikke journaliseres.** De giver
+  `SbsysEncryptedMailError`.
 
 Søgninger returnerer en iterator, der henter sider løbende. Stopper du efter tre
 resultater, hentes kun første side:
@@ -178,8 +205,15 @@ from sbsys import CallRecord, SbsysClient
 
 
 def gem(kald: CallRecord) -> None:
-    db.indsaet("api_kald", kald.request_id, kald.method, kald.path,
-               kald.status_code, kald.duration_ms, kald.attempt)
+    db.indsaet(
+        "api_kald",
+        kald.request_id,
+        kald.method,
+        kald.path,
+        kald.status_code,
+        kald.duration_ms,
+        kald.attempt,
+    )
 
 
 sbsys = SbsysClient.from_env(on_call=gem)
@@ -210,7 +244,8 @@ videre kun som rå kald:
 indsatser = sbsys.bu.request("GET", f"/bu_api/sag/{sags_id}/sag_foranstaltninger")
 
 svar = sbsys.sbsip.response(
-    "PUT", "/resources/person/sbsys",
+    "PUT",
+    "/resources/person/sbsys",
     json={"cpr": cpr, "externalSourceName": "...", "createIfNotExists": True},
     accept=(404, 406),
 )
@@ -263,7 +298,7 @@ sbsys/
 ├── _transport/     # httpx, OAuth2, retry, throttling, fejlmapning, maskering  (internt)
 ├── models/         # Pydantic-modeller, PascalCase-aliaser
 │   └── generated/  # autogenereret fra OpenAPI — rør ikke
-├── resources/      # ét modul pr. domæneområde
+├── resources/      # ét modul pr. domæneområde (sager, parter, dokumenter, kladder, …)
 └── testing/        # FakeSbsysClient til forbrugernes tests
 ```
 

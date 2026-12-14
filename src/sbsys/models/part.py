@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from enum import StrEnum
 
 from pydantic import AliasChoices, Field
@@ -53,3 +54,22 @@ class Part(SbsysModel):
     )
     adresse: str | None = None
     part_type: PartType | None = None
+
+
+@dataclass(frozen=True)
+class OprettetPerson:
+    """A person created or refreshed in SBSYS through the SBSIP gateway.
+
+    Attributes:
+        part_id: SBSYS' party id for the person.
+        cpr_nummer: The CPR number SBSYS now has the person under, as
+            ``DDMMYY-NNNN``.
+        cpr_skiftet: ``True`` when that differs from the number asked for:
+            the person has been given a new CPR number, and the old one in
+            your source system is out of date. SBSYS itself moves cases over
+            to the new number; use it from now on.
+    """
+
+    part_id: int
+    cpr_nummer: str
+    cpr_skiftet: bool = False

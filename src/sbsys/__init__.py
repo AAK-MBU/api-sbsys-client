@@ -10,6 +10,7 @@ from sbsys.errors import (
     SbsysConflictError,
     SbsysConnectionError,
     SbsysDNSError,
+    SbsysEncryptedMailError,
     SbsysError,
     SbsysNotFoundError,
     SbsysRateLimitError,
@@ -20,29 +21,35 @@ from sbsys.errors import (
 from sbsys.hooks import CallHook, CallRecord
 from sbsys.hosts import SbsysHost
 from sbsys.models import (
+    Delforloeb,
     Dokument,
     Erindring,
     Fil,
     Journalnotat,
+    OprettetPerson,
     Part,
     PartType,
+    Registrering,
     Sag,
     Sagsbehandler,
     Sagsstatus,
     dokument,
 )
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 __all__ = [
     "CallHook",
     "CallRecord",
+    "Delforloeb",
     "Dokument",
     "Erindring",
     "Fil",
     "Journalnotat",
+    "OprettetPerson",
     "Part",
     "PartType",
+    "Registrering",
     "Sag",
     "Sagsbehandler",
     "Sagsstatus",
@@ -53,6 +60,7 @@ __all__ = [
     "SbsysConflictError",
     "SbsysConnectionError",
     "SbsysDNSError",
+    "SbsysEncryptedMailError",
     "SbsysError",
     "SbsysHost",
     "SbsysNotFoundError",

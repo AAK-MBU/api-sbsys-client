@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -150,18 +151,25 @@ def _load_env() -> dict[str, str]:
     return values
 
 
-def _verify(values: dict[str, str]) -> bool | str:
+def _verify(values: dict[str, str]) -> Any:
     """Interpret the ``SBSYS_VERIFY`` setting for httpx.
 
     Args:
         values: Settings as returned by :func:`_load_env`.
 
     Returns:
-        ``True``, ``False``, or a path to a CA bundle.
+        ``True``, ``False``, an SSL context from the operating system's
+        certificate store for ``system``, or a path to a CA bundle.
     """
     raw = values.get("VERIFY", "true").strip()
     if raw.lower() in ("true", "false"):
         return raw.lower() == "true"
+    if raw.lower() == "system":
+        import ssl
+
+        import truststore
+
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     return raw
 
 

@@ -5,6 +5,7 @@
     uv run python scripts/endpoints.py sag --method GET
     uv run python scripts/endpoints.py                 # everything
     uv run python scripts/endpoints.py --check         # audit sbsys/resources/
+    uv run python scripts/endpoints.py --check --bu --spec specs/bu.json
     uv run python scripts/endpoints.py sag --spec specs/default.json
 
 The specification is fetched the same way the generator fetches it, or read
@@ -160,24 +161,30 @@ def _forslag(sti: str, kendte: dict[str, str]) -> list[str]:
     return difflib.get_close_matches(sti, list(kendte), n=2, cutoff=0.7)
 
 
-def _kald_i_kildekoden() -> list[tuple[str, str, str]]:
+def _kald_i_kildekoden(bu: bool = False) -> list[tuple[str, str, str]]:
     """Find every endpoint the resource layer calls.
+
+    Args:
+        bu: Audit the Børn og Unge resources (``resources/bu/``) instead of
+            the web API's. They live in a different specification.
 
     Returns:
         Triples of module name, HTTP method and path, in file order.
     """
     fundet: list[tuple[str, str, str]] = []
-    for fil in sorted(RESOURCES.glob("*.py")):
+    mappe = RESOURCES / "bu" if bu else RESOURCES
+    for fil in sorted(mappe.glob("*.py")):
         for match in _KALD.finditer(fil.read_text(encoding="utf-8")):
             fundet.append((fil.stem, match.group("method"), match.group("path")))
     return fundet
 
 
-def _revision(document: dict[str, Any]) -> int:
+def _revision(document: dict[str, Any], bu: bool = False) -> int:
     """Compare every path the resource layer uses against the specification.
 
     Args:
         document: The decoded specification.
+        bu: Audit the Børn og Unge resources instead.
 
     Returns:
         ``0`` if every call matched, ``1`` otherwise.
@@ -187,7 +194,7 @@ def _revision(document: dict[str, Any]) -> int:
     alle_stier = sorted({p for _, p, _ in spec})
     normaliserede = {_normaliser(p): p for p in alle_stier}
 
-    kald = _kald_i_kildekoden()
+    kald = _kald_i_kildekoden(bu)
     if not kald:
         raise SystemExit(f"Found no endpoint calls under {RESOURCES}.")
 
@@ -232,12 +239,17 @@ def main() -> None:
         action="store_true",
         help="Audit every path used in sbsys/resources/ against the specification.",
     )
+    parser.add_argument(
+        "--bu",
+        action="store_true",
+        help="With --check: audit sbsys/resources/bu/ (give the Børn og Unge spec with --spec).",
+    )
     args = parser.parse_args()
 
     document = _hent_dokument(args)
 
     if args.check:
-        raise SystemExit(_revision(document))
+        raise SystemExit(_revision(document, args.bu))
 
     raekker = _operationer(document)
     if args.filter:

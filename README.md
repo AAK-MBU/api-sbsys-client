@@ -58,7 +58,7 @@ Mangler et endpoint, eller er stien forkert, så brug
 ## Installation
 
 ```bash
-uv add "sbsys-client @ git+https://github.com/AAK-MBU/api-sbsys-client.git@v0.4.0"
+uv add "sbsys-client @ git+https://github.com/AAK-MBU/api-sbsys-client.git@v0.5.0"
 ```
 
 Pin altid et tag. Installation fra `main` betyder, at et andet teams commit kan
@@ -313,8 +313,34 @@ def test_min_proces():
     assert sbsys.journalnotater.oprettede
 ```
 
-Fake'en dækker sager og journalnotater. Alt andet rejser `NotImplementedError`
-frem for at returnere noget forkert — udvid den, eller brug `respx` i den test.
+Fake'en dækker sager (status, kommentar, adgangsliste, delforløb), parter
+(også SBSIP, med `nye_cpr` til at simulere et nyt CPR-nummer), journalisering
+(`krypterede_filnavne` simulerer en krypteret mail), kladder, journalnotater,
+brugeropslag, og på `bu` indsatser, tilbudsfelter og katalogets stier. Hver
+del registrerer hvad den fik (`oprettede`, `journaliserede`, `statusser` …),
+så testen kan spørge bagefter:
+
+```python
+sbsys = FakeSbsysClient(
+    personer={"010101-1234": {"Id": 8, "CprNummer": "010101-1234"}},
+    brugere={"az12345": 7},
+)
+min_proces(sbsys)
+assert sbsys.sager.statusser == [(1, 9, None)]
+```
+
+Rå kald og alt andet rejser `NotImplementedError` frem for at returnere noget
+forkert — udvid den, eller brug `respx` i den test.
+
+## Hjælpere
+
+| Modul | Indhold |
+| --- | --- |
+| `sbsys.tekst` | `normaliser_cpr`, `cifre`, `normaliser_logon`, `find_az`, `az_identer`, `uden_parentes`, `samme_navn` |
+| `sbsys.logning` | `masker` (CPR, CVR, e-mail, tokens) og `MaskerendeFilter` til logging-handlers |
+
+Sammenlign CPR-numre, logins og navne gennem dem i stedet for som rå tekst:
+de kommer fra andre systemer i flere stavemåder.
 
 ---
 
@@ -326,6 +352,8 @@ sbsys/
 ├── config.py       # SbsysSettings
 ├── errors.py       # exception-hierarki
 ├── hooks.py        # CallRecord til on_call
+├── tekst.py        # CPR, login, AZ-ident og navne
+├── logning.py      # maskering og logfilter
 ├── hosts.py        # SbsysHost og BoernOgUnge: de andre værter
 ├── _transport/     # httpx, OAuth2, retry, throttling, fejlmapning, maskering  (internt)
 ├── models/         # Pydantic-modeller, PascalCase-aliaser
@@ -365,14 +393,21 @@ har ændret svarformat, før produktionen gør det — kør dem gerne natligt.
 | Kommando | Formål |
 | --- | --- |
 | `python scripts/endpoints.py --check` | Revider alle stier i `resources/` mod specifikationen |
+| `python scripts/endpoints.py --check --bu --spec bu.json` | Det samme for `resources/bu/` mod Børn og Unge-API'ets specifikation |
 | `python scripts/endpoints.py sag` | Slå rigtige stier op, filtreret |
-| `python scripts/smoketest.py [sags_id]` | Trinvis verifikation mod et rigtigt miljø |
+| `python scripts/spec.py modeller sag` | Find modeller; `felter`, `paakraevet`, `felt <navn>`, `soegemodeller` |
+| `python scripts/kald.py GET /api/sag/149` | Ét råt kald gennem klienten: status, korrelations-id, tid og (maskeret) svar |
 | `python scripts/generate_models.py --list` | Hvilke API-versioner udstiller instansen |
 | `python scripts/generate_models.py default` | Generér modeller for én version |
 
-Alle tre scripts læser `.env` som klienten. `endpoints.py` og
+Alle scripts læser `.env` som klienten. `endpoints.py`, `spec.py` og
 `generate_models.py` importerer bevidst ikke `sbsys`, så de virker, også når
-pakken er i stykker.
+pakken er i stykker. `kald.py` går gennem klienten, så token, TLS og
+korrelations-id er som i jeres projekter.
+
+`kald.py` sender kun `GET` uden videre. Alt andet kan ændre data — og `.env`
+kan pege på produktion — så det kræver `--ja`. Svaret maskeres (CPR, CVR,
+e-mail), medmindre `--umasket` gives.
 
 ### Modelgenerering
 
@@ -416,7 +451,10 @@ form med specifikationen, og navngivningen er maskinel — `CPRnummer` bliver ti
 ## Sikkerhed og persondata
 
 - CPR-numre, tokens og kodeord maskeres før logning (`_transport/redact.py`).
-  Al logning i pakken går gennem den funktion — brug den også hos jer.
+  Al logning i pakken går gennem den funktion.
+- Brug `sbsys.logning.masker` på det I selv sender ud af processen, og sæt
+  `MaskerendeFilter` på de handlers, der skriver til delte logs. Den tager
+  også CVR-numre og e-mailadresser.
 - `SbsysAPIError.body` kan indeholde personoplysninger fra det afviste request.
   Log den kun til fejlsøgning, ikke til et delt logindeks.
 - Hemmeligheder i `SbsysSettings` er `SecretStr` og maskeres i tracebacks.

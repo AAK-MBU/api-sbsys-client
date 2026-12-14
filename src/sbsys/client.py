@@ -205,6 +205,26 @@ class SbsysClient:
         """
         return self._transport.json(method, path, **kwargs)
 
+    def response(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        """Like :meth:`request`, but return the response itself.
+
+        For when the status matters as much as the body — e.g. telling a
+        ``404`` listed in ``accept`` apart from a ``200``.
+
+        Args:
+            method: HTTP method.
+            path: Path relative to the base URL.
+            **kwargs: As for :meth:`request`.
+
+        Returns:
+            The response.
+
+        Raises:
+            SbsysAPIError: If SBSYS returns an unsuccessful status that is
+                not listed in ``accept``.
+        """
+        return self._transport.request(method, path, **kwargs)
+
     def close(self) -> None:
         """Close every connection pool. The client cannot be used afterwards."""
         self._transport.close()

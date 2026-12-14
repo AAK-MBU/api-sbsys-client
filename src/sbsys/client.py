@@ -14,7 +14,7 @@ from sbsys._transport.http import Transport
 from sbsys.config import SbsysSettings
 from sbsys.errors import SbsysValidationError
 from sbsys.hooks import CallHook
-from sbsys.hosts import SbsysHost
+from sbsys.hosts import BoernOgUnge, SbsysHost
 from sbsys.resources.dokumenter import Dokumenter
 from sbsys.resources.erindringer import Erindringer
 from sbsys.resources.journalnotater import Journalnotater
@@ -131,7 +131,7 @@ class SbsysClient:
         return Opslag(self._transport, logon=self._settings.username)
 
     @cached_property
-    def bu(self) -> SbsysHost:
+    def bu(self) -> BoernOgUnge:
         """The Børn og Unge API: indsatser, tilbud and their fields.
 
         A separate service on its own host, set by ``SBSYS_BU_BASE_URL``.
@@ -139,7 +139,7 @@ class SbsysClient:
         Raises:
             SbsysValidationError: If no host is configured for it.
         """
-        return self._host(self._settings.bu_base_url, "SBSYS_BU_BASE_URL")
+        return BoernOgUnge(self._host_transport(self._settings.bu_base_url, "SBSYS_BU_BASE_URL"))
 
     @cached_property
     def sbsip(self) -> SbsysHost:
@@ -150,17 +150,19 @@ class SbsysClient:
         Raises:
             SbsysValidationError: If no host is configured for it.
         """
-        return self._host(self._settings.sbsip_base_url, "SBSYS_SBSIP_BASE_URL")
+        return SbsysHost(
+            self._host_transport(self._settings.sbsip_base_url, "SBSYS_SBSIP_BASE_URL")
+        )
 
-    def _host(self, base_url: str | None, variable: str) -> SbsysHost:
-        """Build a host that shares this client's token.
+    def _host_transport(self, base_url: str | None, variable: str) -> Transport:
+        """Build a transport for another host, sharing this client's token.
 
         Args:
             base_url: The host's root URL, if configured.
             variable: The setting to name when it is missing.
 
         Returns:
-            The host.
+            The transport. Closed with the client.
 
         Raises:
             SbsysValidationError: If ``base_url`` is not configured.
@@ -171,7 +173,7 @@ class SbsysClient:
             self._settings, auth=self._auth, base_url=base_url, on_call=self._on_call
         )
         self._hosts.append(transport)
-        return SbsysHost(transport)
+        return transport
 
     def request(self, method: str, path: str, **kwargs: Any) -> Any:
         """Call any SBSYS endpoint and get the raw JSON back.

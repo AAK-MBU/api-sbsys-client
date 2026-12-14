@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
+from functools import cached_property
 from typing import Any
 
 import httpx
 
 from sbsys._transport.http import Transport
+from sbsys.resources.bu.indsatser import Indsatser
+from sbsys.resources.bu.katalog import Katalog
+from sbsys.resources.bu.tilbudsfelter import Tilbudsfelter
 
 
 class SbsysHost:
@@ -17,8 +21,8 @@ class SbsysHost:
     so no extra login happens, and has its own connection pool, rate limit
     and failure count — a slow host does not throttle the others.
 
-    Only raw requests for now. Typed methods for these hosts will be added
-    the same way as for the web API, resource by resource.
+    Raw requests only; the Børn og Unge API has typed resources on
+    :class:`BoernOgUnge`.
     """
 
     def __init__(self, transport: Transport) -> None:
@@ -67,3 +71,28 @@ class SbsysHost:
                 not listed in ``accept``.
         """
         return self._t.request(method, path, **kwargs)
+
+
+class BoernOgUnge(SbsysHost):
+    """The Børn og Unge API, reached as ``client.bu``.
+
+    A separate service on its own host (``SBSYS_BU_BASE_URL``) holding
+    indsatser, the catalogue of paragraffer, foranstaltninger and tilbud, and
+    tilbudsfelter. Raw :meth:`request` and :meth:`response` still work for
+    anything not wrapped.
+    """
+
+    @cached_property
+    def indsatser(self) -> Indsatser:
+        """Indsatser on cases."""
+        return Indsatser(self._t)
+
+    @cached_property
+    def katalog(self) -> Katalog:
+        """Paragraffer, foranstaltninger, tilbud and udslagsgivende forhold."""
+        return Katalog(self._t)
+
+    @cached_property
+    def tilbudsfelter(self) -> Tilbudsfelter:
+        """Tilbudsfelter, their value lists, and building values for them."""
+        return Tilbudsfelter(self._t)

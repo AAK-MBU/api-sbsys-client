@@ -1,7 +1,7 @@
 # pyproject.toml
 [project]
 name = "sbsys-client"
-version = "0.3.0"
+version = "0.4.0"
 description = "Delt Python-klient til SBSYS ESDH REST API"
 readme = "README.md"
 requires-python = ">=3.11"

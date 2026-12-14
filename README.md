@@ -51,7 +51,7 @@ Mangler et endpoint, eller er stien forkert, så brug
 ## Installation
 
 ```bash
-uv add "sbsys-client @ git+https://github.com/AAK-MBU/api-sbsys-client.git@v0.1.0"
+uv add "sbsys-client @ git+https://github.com/AAK-MBU/api-sbsys-client.git@v0.2.0"
 ```
 
 Pin altid et tag. Installation fra `main` betyder, at et andet teams commit kan
@@ -64,33 +64,44 @@ Kopiér `.env.example` til `.env`, eller sæt miljøvariablerne direkte.
 | Variabel | Påkrævet | Beskrivelse |
 | --- | --- | --- |
 | `SBSYS_BASE_URL` | ja | Fx `https://webapi.sbsys-test.<kommune>.dk` |
-| `SBSYS_TOKEN_URL` | ja | OAuth2 token-endpoint |
-| `SBSYS_CLIENT_ID` | ja | |
-| `SBSYS_CLIENT_SECRET` | ja | |
-| `SBSYS_USERNAME` | ja | Servicekonto |
-| `SBSYS_PASSWORD` | ja | |
+| `SBSYS_TOKEN_URL` | ja¹ | OAuth2 token-endpoint |
+| `SBSYS_CLIENT_ID` | ja¹ | |
+| `SBSYS_CLIENT_SECRET` | se ² | |
+| `SBSYS_USERNAME` | se ² | Servicekonto |
+| `SBSYS_PASSWORD` | se ² | |
+| `SBSYS_TOKEN` | nej | Fast bearer-token. Springer token-endpointet over (mock, lokal test) |
+| `SBSYS_SCOPE` | nej | OAuth2-scope, hvis identitetsudbyderen kræver et |
+| `SBSYS_BU_BASE_URL` | nej | Børn og Unge-API'ets vært, uden `/bu_api` (fjernes, hvis det står der) |
+| `SBSYS_SBSIP_BASE_URL` | nej | SBSIP-gatewayens vært |
 | `SBSYS_TIMEOUT` | nej | Sekunder, standard `30` |
 | `SBSYS_MAX_RETRIES` | nej | Standard `3` |
-| `SBSYS_VERIFY` | nej | `true`, `false` eller sti til CA-bundle |
+| `SBSYS_VERIFY` | nej | `true`, `false`, `system` eller sti til CA-bundle |
+| `SBSYS_RATE_LIMIT` | nej | Maks. kald pr. sekund pr. vært. `0` (standard) = ingen grænse |
+| `SBSYS_MAX_CONSECUTIVE_FAILURES` | nej | Stop efter så mange fejlede kald i træk. `0` (standard) = fra |
+| `SBSYS_CORRELATION_PREFIX` | nej | Præfiks på korrelations-id'et, standard `sbsys-client` |
+| `SBSYS_USER_AGENT` | nej | Standard `sbsys-client` |
 | `SBSYS_ENV_FILE` | nej | Absolut sti til `.env` |
 
+¹ Ikke med `SBSYS_TOKEN`.
+² Login vælges ud fra hvad der er sat: `USERNAME` + `PASSWORD` giver password grant
+(API'et handler som den navngivne servicekonto — det SBSYS' web-API kræver);
+kun `CLIENT_SECRET` giver client credentials. Ufuldstændige oplysninger afvises,
+når indstillingerne bygges, ikke ved første kald.
 
 ### Certifikater
 
 Bruger jeres SBSYS et internt certifikat, fejler kald med
-`CERTIFICATE_VERIFY_FAILED`. Eksportér CA-kæden og peg på den:
+`SbsysCertificateError`, og beskeden siger hvad I skal gøre. Oftest:
+
+```
+SBSYS_VERIFY=system
+```
+
+Så bruges maskinens eget certifikatlager (via `truststore`), og på en kommunal
+pc ligger kommunens rod-CA der i forvejen. Alternativt en sti til CA-kæden:
 
 ```
 SBSYS_VERIFY=C:\sbsys\kommune-ca.pem
-```
-
-På Windows ligger CA'en ofte allerede i certifikatlageret. Pakken `truststore`
-får Python til at bruge det:
-
-```python
-import truststore
-
-truststore.inject_into_ssl()  # før klienten oprettes
 ```
 
 `SBSYS_VERIFY=false` slår valideringen fra for al trafik med personoplysninger
@@ -145,13 +156,75 @@ except SbsysNotFoundError:
     ...
 ```
 
-Genforsøg sker automatisk ved 429 og 5xx, men kun på idempotente kald.
-Oprettelser gentages aldrig — en gentagelse ville give dubletsager.
+Genforsøg sker automatisk ved 429, 5xx og netværksfejl, men kun på idempotente
+kald. Oprettelser gentages aldrig — en gentagelse ville give dubletsager. Sender
+SBSYS `Retry-After`, venter klienten så længe (højst 120 sekunder) i stedet for
+sin egen backoff. Et værtsnavn der ikke kan slås op (`SbsysDNSError`) og et
+certifikat der ikke kan verificeres (`SbsysCertificateError`) genforsøges ikke:
+svaret bliver det samme, bare et halvt minut senere.
+
+### Korrelations-id og kaldelog
+
+Hvert kald sender headeren `X-Correlation-Id`, fx `sbsys-client-3f9a…`. Alle
+forsøg på samme kald har samme id, og det står på fejlen som `request_id`. Giv
+SBSYS-driften id'et, så kan de finde kaldet i deres egne logs. Sæt
+`SBSYS_CORRELATION_PREFIX` pr. projekt, så de kan se hvis kald det er.
+
+Vil I selv logge kaldene — varighed, status, forsøg — så giv klienten en hook.
+Den kaldes én gang pr. forsøg, på alle værter:
+
+```python
+from sbsys import CallRecord, SbsysClient
+
+
+def gem(kald: CallRecord) -> None:
+    db.indsaet("api_kald", kald.request_id, kald.method, kald.path,
+               kald.status_code, kald.duration_ms, kald.attempt)
+
+
+sbsys = SbsysClient.from_env(on_call=gem)
+```
+
+En hook der fejler, logges og ignoreres. Den vælter aldrig selve kaldet.
+
+### Hastighed og nedbrud
+
+SBSYS er et driftssystem med sagsbehandlere på. Kører I en batch med flere
+workers, så aftal en hastighed med driften og sæt `SBSYS_RATE_LIMIT`.
+
+Er SBSYS nede, fejler hvert kald først efter alle sine genforsøg. En batch der
+bare fortsætter, bruger så timer på at fejle ét emne ad gangen. Med
+`SBSYS_MAX_CONSECUTIVE_FAILURES=20` rejser klienten `SbsysUnavailableError`,
+når 20 kald i træk er fejlet med 5xx, 429 eller netværksfejl. Fang den og stop
+batchen. Den er bevidst ikke en `SbsysServerError`, så en `except` der springer
+ét fejlet emne over, ikke sluger den. Ethvert svar fra SBSYS — også en 4xx —
+nulstiller tælleren.
+
+### Børn og Unge-API'et og SBSIP-gatewayen
+
+To andre værter, der tager samme token. Sæt `SBSYS_BU_BASE_URL` og/eller
+`SBSYS_SBSIP_BASE_URL`, og brug dem som `sbsys.bu` og `sbsys.sbsip`. Indtil
+videre kun som rå kald:
+
+```python
+indsatser = sbsys.bu.request("GET", f"/bu_api/sag/{sags_id}/sag_foranstaltninger")
+
+svar = sbsys.sbsip.response(
+    "PUT", "/resources/person/sbsys",
+    json={"cpr": cpr, "externalSourceName": "...", "createIfNotExists": True},
+    accept=(404, 406),
+)
+```
+
+Hver vært har sin egen forbindelsespulje, hastighedsgrænse og fejltæller.
 
 ### Endpoints vi ikke har wrappet endnu
 
 ```python
 kladder = sbsys.request("GET", f"/api/sag/{sags_id}/kladder")
+
+# En 404 der er et svar, ikke en fejl:
+traef = sbsys.request("POST", "/api/person/search", json=..., accept=(404,))
 ```
 
 Understøttet og forventet brug. Sig til bagefter, så promoverer vi endpointet
@@ -185,7 +258,9 @@ sbsys/
 ├── client.py       # SbsysClient — det eneste offentlige indgangspunkt
 ├── config.py       # SbsysSettings
 ├── errors.py       # exception-hierarki
-├── _transport/     # httpx, OAuth2, retry, fejlmapning, maskering  (internt)
+├── hooks.py        # CallRecord til on_call
+├── hosts.py        # SbsysHost: Børn og Unge-API'et og SBSIP
+├── _transport/     # httpx, OAuth2, retry, throttling, fejlmapning, maskering  (internt)
 ├── models/         # Pydantic-modeller, PascalCase-aliaser
 │   └── generated/  # autogenereret fra OpenAPI — rør ikke
 ├── resources/      # ét modul pr. domæneområde

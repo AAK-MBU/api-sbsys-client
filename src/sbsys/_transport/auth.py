@@ -14,7 +14,13 @@ from sbsys.errors import SbsysAuthError
 
 
 class SbsysAuth(httpx.Auth):
-    """Obtains and refreshes access tokens using the password grant.
+    """Obtains and refreshes access tokens.
+
+    Uses the password grant, the client credentials grant or a fixed token,
+    as decided by :attr:`~sbsys.config.SbsysSettings.auth_mode`. One instance
+    can be shared by several hosts that accept the same token — the SBSYS
+    web API, the Børn og Unge API and the SBSIP gateway — so they share one
+    token and one refresh.
 
     Implemented as an :class:`httpx.Auth` so token handling lives in exactly
     one place and the resource layer never has to think about it. Tokens are
@@ -42,7 +48,7 @@ class SbsysAuth(httpx.Auth):
         self._expires_at: float = 0.0
         self._client = token_client or httpx.Client(
             timeout=settings.timeout,
-            verify=settings.verify,
+            verify=settings.httpx_verify(),
         )
 
     def sync_auth_flow(
@@ -63,7 +69,8 @@ class SbsysAuth(httpx.Auth):
         request.headers["Authorization"] = f"Bearer {self._valid_token()}"
         response = yield request
 
-        if response.status_code == 401:
+        # A fixed token cannot be refreshed, so a 401 is final.
+        if response.status_code == 401 and self._settings.token is None:
             response.read()
             request.headers["Authorization"] = f"Bearer {self._valid_token(force=True)}"
             yield request
@@ -81,6 +88,8 @@ class SbsysAuth(httpx.Auth):
         Raises:
             SbsysAuthError: If a token could not be obtained.
         """
+        if self._settings.token is not None:
+            return self._settings.token.get_secret_value()
         with self._lock:
             expired = time.monotonic() >= self._expires_at - self._settings.token_leeway
             if force or self._token is None or expired:
@@ -95,24 +104,18 @@ class SbsysAuth(httpx.Auth):
             SbsysAuthError: If the token endpoint is unreachable, answers with
                 a non-200 status, or returns a body without an access token.
         """
-        settings = self._settings
+        token_url = self._settings.token_url or ""
         try:
             response = self._client.post(
-                settings.token_url,
-                data={
-                    "grant_type": "password",
-                    "client_id": settings.client_id,
-                    "client_secret": settings.client_secret.get_secret_value(),
-                    "username": settings.username,
-                    "password": settings.password.get_secret_value(),
-                },
+                token_url,
+                data=self._form(),
                 headers={"Accept": "application/json"},
             )
         except httpx.HTTPError as exc:
-            raise SbsysAuthError(0, "POST", settings.token_url, str(exc)) from exc
+            raise SbsysAuthError(0, "POST", token_url, str(exc)) from exc
 
         if response.status_code != 200:
-            raise SbsysAuthError(response.status_code, "POST", settings.token_url, response.text)
+            raise SbsysAuthError(response.status_code, "POST", token_url, response.text)
 
         try:
             payload = response.json()
@@ -122,12 +125,33 @@ class SbsysAuth(httpx.Auth):
             raise SbsysAuthError(
                 response.status_code,
                 "POST",
-                settings.token_url,
+                token_url,
                 "Unexpected response from token endpoint",
             ) from exc
 
         self._token = token
         self._expires_at = time.monotonic() + expires_in
+
+    def _form(self) -> dict[str, str]:
+        """Build the token request body for the configured grant.
+
+        Returns:
+            The form fields. Optional ones are left out rather than sent empty.
+        """
+        settings = self._settings
+        form = {"client_id": settings.client_id or ""}
+        if settings.client_secret is not None:
+            form["client_secret"] = settings.client_secret.get_secret_value()
+        if settings.scope:
+            form["scope"] = settings.scope
+        if settings.auth_mode == "password":
+            assert settings.password is not None  # guaranteed by the settings validator
+            form["grant_type"] = "password"
+            form["username"] = settings.username or ""
+            form["password"] = settings.password.get_secret_value()
+        else:
+            form["grant_type"] = "client_credentials"
+        return form
 
     def close(self) -> None:
         """Close the client used for token requests."""

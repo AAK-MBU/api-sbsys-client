@@ -9,8 +9,12 @@ from typing import Any
 
 import httpx
 
+from sbsys._transport.auth import SbsysAuth
 from sbsys._transport.http import Transport
 from sbsys.config import SbsysSettings
+from sbsys.errors import SbsysValidationError
+from sbsys.hooks import CallHook
+from sbsys.hosts import SbsysHost
 from sbsys.resources.dokumenter import Dokumenter
 from sbsys.resources.erindringer import Erindringer
 from sbsys.resources.journalnotater import Journalnotater
@@ -46,17 +50,30 @@ class SbsysClient:
         settings: SbsysSettings,
         *,
         http_client: httpx.Client | None = None,
+        on_call: CallHook | None = None,
     ) -> None:
         """Build a client. No connection is opened until the first request.
 
         Args:
             settings: Connection settings. Use :meth:`from_env` to build these
                 from the environment.
-            http_client: Pre-configured HTTP client. Injected by tests;
-                production code leaves it out.
+            http_client: Pre-configured HTTP client for the web API. Injected
+                by tests; production code leaves it out.
+            on_call: Called once per attempt of every request, on every host,
+                with a :class:`~sbsys.hooks.CallRecord`. Use it to keep your
+                own log of calls, durations and correlation ids. An exception
+                in the hook is logged and does not affect the request.
         """
         self._settings = settings
-        self._transport = Transport(settings, client=http_client)
+        self._on_call = on_call
+        self._auth = SbsysAuth(settings)
+        self._transport = Transport(settings, client=http_client, auth=self._auth, on_call=on_call)
+        self._hosts: list[Transport] = []
+
+    @property
+    def settings(self) -> SbsysSettings:
+        """The settings this client was built with."""
+        return self._settings
 
     @classmethod
     def from_env(cls, **overrides: Any) -> SbsysClient:
@@ -107,6 +124,49 @@ class SbsysClient:
         """Lookup data: case templates, users and status lists."""
         return Opslag(self._transport)
 
+    @cached_property
+    def bu(self) -> SbsysHost:
+        """The Børn og Unge API: indsatser, tilbud and their fields.
+
+        A separate service on its own host, set by ``SBSYS_BU_BASE_URL``.
+
+        Raises:
+            SbsysValidationError: If no host is configured for it.
+        """
+        return self._host(self._settings.bu_base_url, "SBSYS_BU_BASE_URL")
+
+    @cached_property
+    def sbsip(self) -> SbsysHost:
+        """The SBSIP gateway, which creates persons in SBSYS from the CPR register.
+
+        Set by ``SBSYS_SBSIP_BASE_URL``.
+
+        Raises:
+            SbsysValidationError: If no host is configured for it.
+        """
+        return self._host(self._settings.sbsip_base_url, "SBSYS_SBSIP_BASE_URL")
+
+    def _host(self, base_url: str | None, variable: str) -> SbsysHost:
+        """Build a host that shares this client's token.
+
+        Args:
+            base_url: The host's root URL, if configured.
+            variable: The setting to name when it is missing.
+
+        Returns:
+            The host.
+
+        Raises:
+            SbsysValidationError: If ``base_url`` is not configured.
+        """
+        if not base_url:
+            raise SbsysValidationError(f"{variable} is not set")
+        transport = Transport(
+            self._settings, auth=self._auth, base_url=base_url, on_call=self._on_call
+        )
+        self._hosts.append(transport)
+        return SbsysHost(transport)
+
     def request(self, method: str, path: str, **kwargs: Any) -> Any:
         """Call any SBSYS endpoint and get the raw JSON back.
 
@@ -123,9 +183,10 @@ class SbsysClient:
             method: HTTP method.
             path: Path relative to the base URL, e.g.
                 ``"/api/sag/123/kladder"``.
-            **kwargs: ``json``, ``params``, ``files``, ``data``, ``headers``
-                and ``retry``, as taken by the transport. Retrying defaults to
-                on for idempotent methods only.
+            **kwargs: ``json``, ``params``, ``files``, ``data``, ``headers``,
+                ``retry`` and ``accept``, as taken by the transport. Retrying
+                defaults to on for idempotent methods only. ``accept`` lists
+                unsuccessful statuses to return rather than raise.
 
         Returns:
             The decoded JSON body, ``None`` for an empty response, or raw text
@@ -137,8 +198,11 @@ class SbsysClient:
         return self._transport.json(method, path, **kwargs)
 
     def close(self) -> None:
-        """Close the connection pool. The client cannot be used afterwards."""
+        """Close every connection pool. The client cannot be used afterwards."""
         self._transport.close()
+        for transport in self._hosts:
+            transport.close()
+        self._auth.close()
 
     def __enter__(self) -> SbsysClient:
         """Enter the context manager.

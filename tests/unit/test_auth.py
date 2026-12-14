@@ -7,7 +7,7 @@ import httpx
 import pytest
 import respx
 
-from sbsys import SbsysAuthError, SbsysClient
+from sbsys import SbsysAuthError, SbsysClient, SbsysSettings
 from tests.conftest import BASE_URL, TOKEN_URL
 
 
@@ -78,3 +78,95 @@ def test_fejlende_token_giver_authfejl(settings):
 
     with SbsysClient(settings) as client, pytest.raises(SbsysAuthError):
         client.sager.hent(1)
+
+
+def _settings(**overrides: object) -> SbsysSettings:
+    """Settings for the auth tests, ignoring any local ``.env``.
+
+    Returns:
+        The settings.
+    """
+    values: dict[str, object] = {
+        "base_url": BASE_URL,
+        "token_url": TOKEN_URL,
+        "client_id": "c",
+        "_env_file": None,
+    }
+    values.update(overrides)
+    return SbsysSettings(**values)
+
+
+@respx.mock
+def test_password_grant_formular():
+    """The password grant sends the user, the client and its secret."""
+    token = respx.post(TOKEN_URL).mock(
+        return_value=httpx.Response(200, json={"access_token": "t", "expires_in": 3600})
+    )
+    respx.get(f"{BASE_URL}/api/sag/1").mock(return_value=httpx.Response(200, json={"Id": 1}))
+
+    with SbsysClient(_settings(client_secret="s", username="u", password="p")) as client:
+        client.sager.hent(1)
+
+    form = dict(httpx.QueryParams(token.calls.last.request.content.decode()))
+    assert form == {
+        "grant_type": "password",
+        "client_id": "c",
+        "client_secret": "s",
+        "username": "u",
+        "password": "p",
+    }
+
+
+@respx.mock
+def test_client_credentials_formular():
+    """Without a user, the client authenticates as itself, with an optional scope."""
+    token = respx.post(TOKEN_URL).mock(
+        return_value=httpx.Response(200, json={"access_token": "t", "expires_in": 3600})
+    )
+    respx.get(f"{BASE_URL}/api/sag/1").mock(return_value=httpx.Response(200, json={"Id": 1}))
+
+    settings = _settings(client_secret="s", scope="sbsys")
+    assert settings.auth_mode == "client_credentials"
+    with SbsysClient(settings) as client:
+        client.sager.hent(1)
+
+    form = dict(httpx.QueryParams(token.calls.last.request.content.decode()))
+    assert form == {
+        "grant_type": "client_credentials",
+        "client_id": "c",
+        "client_secret": "s",
+        "scope": "sbsys",
+    }
+
+
+@respx.mock
+def test_statisk_token_rammer_aldrig_token_endpointet():
+    """A fixed token is sent as-is, and a 401 is final rather than refreshed."""
+    token = respx.post(TOKEN_URL)
+    route = respx.get(f"{BASE_URL}/api/sag/1").mock(return_value=httpx.Response(401))
+
+    settings = SbsysSettings(base_url=BASE_URL, token="fast", _env_file=None)
+    with SbsysClient(settings) as client, pytest.raises(SbsysAuthError):
+        client.sager.hent(1)
+
+    assert token.call_count == 0
+    assert route.call_count == 1
+    assert route.calls.last.request.headers["Authorization"] == "Bearer fast"
+
+
+@pytest.mark.parametrize(
+    ("values", "message"),
+    [
+        ({"client_id": None}, "client_id"),
+        ({"username": "u"}, "username and password"),
+        ({}, "client_secret"),
+    ],
+)
+def test_ufuldstaendige_credentials_afvises_ved_opstart(values, message):
+    """Incomplete credentials fail when the settings are built, not at the first call."""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError) as exc:
+        _settings(**values)
+
+    assert message in str(exc.value)

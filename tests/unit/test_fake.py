@@ -83,6 +83,16 @@ def test_fake_opslag_normaliserer():
     assert sbsys.opslag.egen_bruger().id == 99
 
 
+def test_fake_brugerinformation():
+    """Seeded users answer with their seeded security groups; others are None."""
+    sbsys = FakeSbsysClient(brugere={"az12345": 7}, sikkerhedsgrupper={"AZ12345": [11]})
+
+    info = sbsys.opslag.brugerinformation("AAK\\az12345")
+    assert info is not None
+    assert (info.id, info.sikkerhedsgruppe_ids) == (7, [11])
+    assert sbsys.opslag.brugerinformation("az00000") is None
+
+
 def test_fake_indsatser_og_tilbudsfelter():
     """Indsatser are found again on their natural key; values use the real builder."""
     from datetime import date

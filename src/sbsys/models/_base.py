@@ -36,11 +36,14 @@ class SbsysModel(BaseModel):
     )
 
     def raw(self) -> dict[str, Any]:
-        """Return the response as SBSYS sent it.
+        """Return the parsed response as a dict keyed by SBSYS-style names.
+
+        This is a dump of the model, not the bytes SBSYS sent: every modelled
+        field is present (``None`` when SBSYS left it out), under this
+        package's alias, and unmodelled fields keep SBSYS' own names. To see
+        exactly what an endpoint answered, use ``client.request(...)``.
 
         Returns:
-            A dict keyed by SBSYS' own field names, including any fields this
-            package does not model. Useful when an endpoint returns something
-            not yet covered, and when reporting an unexpected payload.
+            A dict of the modelled and unmodelled fields.
         """
         return self.model_dump(by_alias=True)

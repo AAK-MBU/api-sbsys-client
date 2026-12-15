@@ -14,6 +14,7 @@ from typing import Any
 
 from sbsys._transport.http import Transport
 from sbsys.errors import SbsysNotFoundError
+from sbsys.models.bruger import BrugerInformation
 from sbsys.models.sag import Sagsbehandler, Sagsstatus
 from sbsys.resources._base import Resource, normaliser_logon, raekker
 
@@ -160,6 +161,39 @@ class Opslag(Resource):
         with self._laas:
             self._brugere[noegle] = bruger
         return bruger
+
+    def brugerinformation(self, logon: str) -> BrugerInformation | None:
+        r"""Fetch a user and the security groups they are in, or ``None``.
+
+        Answers "which security groups is this user in?", the other half of
+        "can this user open this protected case?" (the case's half is
+        :meth:`~sbsys.resources.sager.Sager.hent_adgangsliste`). The group ids
+        are the same in both.
+
+        The login is normalised first, like :meth:`bruger_for_logon`. Unlike
+        that method, the answer is not cached: group membership changes, and a
+        caller that needs it fresh should get it fresh.
+
+        Args:
+            logon: A login, e.g. ``az12345``, ``DOMAIN\az12345`` or
+                ``AZ12345``.
+
+        Returns:
+            The user, or ``None`` if SBSYS has no user with that login.
+        """
+        noegle = normaliser_logon(logon)
+        if not noegle:
+            return None
+        data = self._t.json(
+            "GET",
+            "/api/bruger/information",
+            params={"logonid": noegle},
+            retry=True,
+            accept=(404,),
+        )
+        if not isinstance(data, dict) or data.get("Id") is None:
+            return None
+        return BrugerInformation.model_validate(data)
 
     def mig(self) -> Sagsbehandler:
         """The user the client is logged in as, according to SBSYS.

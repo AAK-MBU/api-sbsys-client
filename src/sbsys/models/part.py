@@ -30,7 +30,8 @@ class Part(SbsysModel):
 
     Attributes:
         id: SBSYS' internal party id. This, not the CPR or CVR number, is what
-            case creation and party endpoints expect.
+            case creation and party endpoints expect. Party endpoints send it
+            as ``Id``; a case's ``PrimaryPart`` sends it as ``PartId``.
         navn: Display name.
         cpr_nummer: CPR number in ``DDMMYY-NNNN`` format, for persons.
         cvr_nummer: CVR number, for companies.
@@ -38,7 +39,7 @@ class Part(SbsysModel):
         part_type: Whether SBSYS considers this a person or a company.
     """
 
-    id: int
+    id: int = Field(alias="Id", validation_alias=AliasChoices("Id", "PartId"))
     navn: str | None = None
     # Party endpoints spell it ``CPRnummer``, the person/company endpoints
     # ``CprNummer``.

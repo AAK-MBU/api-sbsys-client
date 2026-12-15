@@ -43,12 +43,13 @@ uv run python scripts/endpoints.py --check
 | `sager.opret_fra_skabelon` (titel, skabelon, behandler, part), `saet_status`, `saet_kommentar`, `tilfoej_til_adgangsliste` | brugt i produktion (GO-konverteringen) |
 | `parter.find_person`, `opret_person_via_sbsip`, `dokumenter.journaliser`, `opslag.bruger_for_logon`, `afdelinger` | brugt i produktion (GO-konverteringen) |
 | `kladder.opret`, `sager.hent_delforloeb` | verificeret mod testmiljø |
+| `sager.hent`/`soeg` med `PrimaryPart.PartId`, `Behandler` og `Ansaettelsessted`, `sager.hent_adgangsliste`, `opslag.brugerinformation` (`GET /api/bruger/information`) | svarformer verificeret mod testmiljø 14-12-2026 |
 | `opret_fra_skabelon(ansaettelsessted_id, emneplan_nummer, facet)`, `journaliser(delforloeb_id=…)`, `kladder.tilknyt_delforloeb`, `kladder.soeg`, `parter.find_firma`, `opslag.dokumentarter` | står i SBSYS' specifikation, ikke prøvet |
 | `bu.indsatser.opret`, `hent_paa_sag`, `find_ens`, `bu.tilbudsfelter.*`, `bu.katalog.foranstaltningskatalog`, `stier`, `tilbud`, `udslagsgivende_forhold` | brugt i produktion (GO-konverteringen) |
 | `bu.indsatser.opdater`, `soeg`, `tilfoej_feltvaerdi`, `hent_for_part`, `bu.katalog.paragraffer`, `health` | står i tjenestens specifikation, ikke prøvet |
 | `opslag.mig` | svarede 500 i produktion 07-12-2026 — `egen_bruger` går uden om |
 | Øvrige ressourcer | stier ikke verificeret |
-| Modeller | dækker de felter vi kender; `raw()` viser resten |
+| Modeller | dækker de felter vi kender; `raw()` er en dump af modellen (modelfelter altid med, ukendte felter bevaret) — brug `request(...)` for SBSYS' præcise svar |
 
 Mangler et endpoint, eller er stien forkert, så brug
 [escape hatchen](#endpoints-vi-ikke-har-wrappet-endnu) frem for at vente.
@@ -136,7 +137,7 @@ Operationerne er grupperet i ressourcer på klienten.
 | `sbsys.kladder` | `opret`, `soeg`, `tilknyt_delforloeb` |
 | `sbsys.journalnotater` | `hent_paa_sag`, `opret` |
 | `sbsys.erindringer` | `hent_paa_sag`, `opret` |
-| `sbsys.opslag` | `sagsskabeloner`, `sagsskabelon`, `statusser`, `find_brugere`, `bruger_id_for_initialer`, `bruger_for_logon`, `mig`, `egen_bruger`, `afdelinger`, `dokumentarter` |
+| `sbsys.opslag` | `sagsskabeloner`, `sagsskabelon`, `statusser`, `find_brugere`, `bruger_id_for_initialer`, `bruger_for_logon`, `brugerinformation`, `mig`, `egen_bruger`, `afdelinger`, `dokumentarter` |
 
 SBSYS kan kun opdatere en sag ved at erstatte hele sagen. `sager.opdater` henter
 derfor sagen, lægger ændringerne ovenpå og sender den hele tilbage med `PUT`. En

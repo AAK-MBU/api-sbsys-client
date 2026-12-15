@@ -91,3 +91,80 @@ def test_tom_titel_afvises(client):
     """A blank case title is rejected before SBSYS is contacted."""
     with pytest.raises(SbsysValidationError):
         client.sager.opret_fra_skabelon(titel="   ", skabelon_id=1, sagsbehandler_id=2, part_id=3)
+
+
+def test_hent_sag_som_testmiljoeet_svarer(respx_mock, client):
+    """A case as SBSYS' test environment answers GET /api/sag/{id}.
+
+    The primary party's id is ``PartId``, the caseworker is ``Behandler`` and
+    the unit is ``Ansaettelsessted``.
+    """
+    respx_mock.get(f"{BASE_URL}/api/sag/296").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "Id": 296,
+                "Nummer": "27.00.00-G01-1-26",
+                "SagsTitel": "Sprog+",
+                "PrimaryPart": {
+                    "PartId": 62,
+                    "PartType": "Person",
+                    "Navn": "Test Testesen",
+                    "CPRnummer": "010101-1234",
+                },
+                "Behandler": {
+                    "Id": 7,
+                    "LogonId": "az12345",
+                    "Uuid": "00000000-0000-0000-0000-000000000007",
+                    "Navn": "Sagsbehandler",
+                    "ErAktiv": True,
+                },
+                "Ansaettelsessted": {
+                    "Id": 3,
+                    "Uuid": "00000000-0000-0000-0000-000000000003",
+                    "Navn": "Skole A",
+                },
+            },
+        )
+    )
+    sag = client.sager.hent(296)
+
+    assert sag.primaer_part is not None and sag.primaer_part.id == 62
+    assert sag.sagsbehandler is not None
+    assert (sag.sagsbehandler.id, sag.sagsbehandler.initialer) == (7, "az12345")
+    assert sag.sagsbehandler.er_aktiv is True
+    assert sag.ansaettelsessted is not None
+    assert (sag.ansaettelsessted.id, sag.ansaettelsessted.navn) == (3, "Skole A")
+
+
+def test_part_id_serialiseres_som_id(respx_mock, client):
+    """``PartId`` is read, but the model writes the party's id back as ``Id``."""
+    respx_mock.get(f"{BASE_URL}/api/sag/1").mock(
+        return_value=httpx.Response(200, json={"Id": 1, "PrimaryPart": {"PartId": 62}})
+    )
+    sag = client.sager.hent(1)
+
+    assert sag.raw()["PrimaryPart"]["Id"] == 62
+
+
+def test_soegning_med_partid_og_behandler(respx_mock, client):
+    """Search results have the same shape as GET /api/sag/{id} and parse too."""
+    respx_mock.post(f"{BASE_URL}/api/sag/search").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "Results": [
+                    {
+                        "Id": 296,
+                        "PrimaryPart": {"PartId": 62, "PartType": "Person"},
+                        "Behandler": {"Id": 7, "LogonId": "az12345"},
+                    }
+                ],
+                "TotalNumberOfResults": 1,
+            },
+        )
+    )
+    (sag,) = list(client.sager.soeg({"SagsNummer": "27.00.00-G01-1-26"}))
+
+    assert sag.primaer_part is not None and sag.primaer_part.id == 62
+    assert sag.sagsbehandler is not None and sag.sagsbehandler.id == 7

@@ -33,7 +33,10 @@ class Sagsbehandler(SbsysModel):
         id: SBSYS user id, required when creating or reassigning a case.
         navn: Full name.
         initialer: Short login initials, which is usually what a human knows.
-            The user search returns this as ``LogonId``.
+            The user search and a case's ``Behandler`` return this as
+            ``LogonId``. Compare logins with ``normaliser_logon``.
+        uuid: The user's UUID, when the endpoint includes it.
+        er_aktiv: Whether the user is active, when the endpoint includes it.
     """
 
     id: int
@@ -41,6 +44,22 @@ class Sagsbehandler(SbsysModel):
     initialer: str | None = Field(
         default=None, validation_alias=AliasChoices("Initialer", "LogonId")
     )
+    uuid: str | None = None
+    er_aktiv: bool | None = None
+
+
+class Ansaettelsessted(SbsysModel):
+    """An employment unit (ansættelsessted): the organisational unit that owns a case.
+
+    Attributes:
+        id: Unit id, e.g. for ``opret_fra_skabelon(ansaettelsessted_id=...)``.
+        uuid: The unit's UUID.
+        navn: Display name, e.g. the school's name.
+    """
+
+    id: int
+    uuid: str | None = None
+    navn: str | None = None
 
 
 class Sag(SbsysModel):
@@ -54,6 +73,9 @@ class Sag(SbsysModel):
             Prefer :attr:`visningstitel` over either of these.
         sagsstatus: Current status, when the endpoint includes it.
         sagsbehandler: Assigned caseworker, when the endpoint includes it.
+            The read and search endpoints call it ``Behandler``.
+        ansaettelsessted: The unit that owns the case, when the endpoint
+            includes it.
         primaer_part: The citizen or company the case is about.
         oprettet_dato: Case date, i.e. when the case was created.
         sidst_aendret: Timestamp of the most recent change.
@@ -65,7 +87,12 @@ class Sag(SbsysModel):
     titel: str | None = Field(default=None, alias="Titel")
     sags_titel: str | None = Field(default=None, alias="SagsTitel")
     sagsstatus: Sagsstatus | None = None
-    sagsbehandler: Sagsbehandler | None = None
+    sagsbehandler: Sagsbehandler | None = Field(
+        default=None,
+        alias="Sagsbehandler",
+        validation_alias=AliasChoices("Sagsbehandler", "Behandler"),
+    )
+    ansaettelsessted: Ansaettelsessted | None = None
     primaer_part: Part | None = Field(default=None, alias="PrimaryPart")
     oprettet_dato: datetime | None = Field(default=None, alias="SagsDato")
     sidst_aendret: datetime | None = Field(default=None, alias="SidstAendret")

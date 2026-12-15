@@ -14,6 +14,7 @@ from sbsys.errors import (
     SbsysNotFoundError,
     SbsysValidationError,
 )
+from sbsys.models.bruger import BrugerInformation
 from sbsys.models.dokument import Registrering
 from sbsys.models.indsats import ENHEDSTYPER, Indsats, KatalogSti, Tilbudsfelt
 from sbsys.models.journalnotat import Journalnotat
@@ -450,15 +451,23 @@ class _FakeKladder:
 class _FakeOpslag:
     """Stand-in for lookups, backed by seeded users."""
 
-    def __init__(self, brugere: dict[str, int], egen_bruger_id: int) -> None:
+    def __init__(
+        self,
+        brugere: dict[str, int],
+        egen_bruger_id: int,
+        sikkerhedsgrupper: dict[str, list[int]] | None = None,
+    ) -> None:
         """Seed the fake.
 
         Args:
             brugere: User id by login.
             egen_bruger_id: The id :meth:`egen_bruger` answers with.
+            sikkerhedsgrupper: Security group ids by login, for
+                :meth:`brugerinformation`. Only seeded users are found.
         """
         self._brugere = {normaliser_logon(k): v for k, v in brugere.items()}
         self._egen = egen_bruger_id
+        self._grupper = {normaliser_logon(k): list(v) for k, v in (sikkerhedsgrupper or {}).items()}
 
     def bruger_for_logon(self, logon: str) -> Sagsbehandler | None:
         """Return the seeded user, after normalising the login like the real client.
@@ -472,6 +481,26 @@ class _FakeOpslag:
         noegle = normaliser_logon(logon)
         bruger_id = self._brugere.get(noegle)
         return Sagsbehandler(Id=bruger_id, LogonId=noegle) if bruger_id is not None else None
+
+    def brugerinformation(self, logon: str) -> BrugerInformation | None:
+        """Return the seeded user with their seeded security groups.
+
+        Args:
+            logon: A login, normalised like the real client does.
+
+        Returns:
+            The user, or ``None`` if not seeded.
+        """
+        noegle = normaliser_logon(logon)
+        bruger_id = self._brugere.get(noegle)
+        if bruger_id is None:
+            return None
+        return BrugerInformation(
+            Id=bruger_id,
+            LogonId=noegle,
+            ErAktiv=True,
+            SikkerhedsgruppeIds=self._grupper.get(noegle, []),
+        )
 
     def bruger_id_for_initialer(self, initialer: str) -> int:
         """Return the seeded user's id.
@@ -814,6 +843,7 @@ class FakeSbsysClient:
         nye_cpr: dict[str, str] | None = None,
         brugere: dict[str, int] | None = None,
         egen_bruger_id: int = 1,
+        sikkerhedsgrupper: dict[str, list[int]] | None = None,
         krypterede_filnavne: set[str] | None = None,
         tilbudsfelter: dict[int, list[Tilbudsfelt]] | None = None,
         vaerdilister: dict[int, list[dict[str, Any]]] | None = None,
@@ -828,6 +858,8 @@ class FakeSbsysClient:
             nye_cpr: Old → new CPR number, for a person who has been given a
                 new one when created through SBSIP.
             brugere: User id by login, for ``opslag.bruger_for_logon``.
+            sikkerhedsgrupper: Security group ids by login, for
+                ``opslag.brugerinformation``.
             egen_bruger_id: The id ``opslag.egen_bruger()`` answers with.
             krypterede_filnavne: File names journalising refuses as encrypted
                 e-mails.
@@ -840,7 +872,7 @@ class FakeSbsysClient:
         self.parter = _FakeParter(dict(personer or {}), dict(nye_cpr or {}))
         self.dokumenter = _FakeDokumenter(set(krypterede_filnavne or ()))
         self.kladder = _FakeKladder()
-        self.opslag = _FakeOpslag(dict(brugere or {}), egen_bruger_id)
+        self.opslag = _FakeOpslag(dict(brugere or {}), egen_bruger_id, sikkerhedsgrupper)
         self.bu = _FakeBu(dict(tilbudsfelter or {}), dict(vaerdilister or {}), list(katalog or []))
 
     def request(self, method: str, path: str, **kwargs: Any) -> Any:
